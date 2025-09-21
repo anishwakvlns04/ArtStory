@@ -9,42 +9,63 @@ app = Flask(__name__)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 os.makedirs(UPLOAD_FOLDER, exist_ok=True)
 
-def allowed_file(filename):
+
+def allowed_file(filename: str) -> bool:
+    """Check if the file extension is allowed."""
     return '.' in filename and filename.rsplit('.', 1)[1].lower() in ALLOWED_EXTENSIONS
 
-# Serve frontend
+
+# ----------------- ROUTES -----------------
+
 @app.route('/')
 def index():
+    """Serve the frontend UI."""
     return render_template('index.html')
 
-# Upload product
+
 @app.route('/upload', methods=['POST'])
 def upload():
+    """Handle product upload (image + metadata)."""
     if 'image' not in request.files:
         return jsonify({'error': 'No image uploaded'}), 400
+
     image = request.files['image']
-    if image.filename == '' or not allowed_file(image.filename):
-        return jsonify({'error': 'Invalid image'}), 400
+    if not image or image.filename == '' or not allowed_file(image.filename):
+        return jsonify({'error': 'Invalid image format'}), 400
 
+    # Save image
     fname = secure_filename(image.filename)
-    path = os.path.join(app.config['UPLOAD_FOLDER'], fname)
-    image.save(path)
+    img_path = os.path.join(app.config['UPLOAD_FOLDER'], fname)
+    image.save(img_path)
 
-    # Collect form fields
-    title = request.form.get('title', '')
+    # Form data
+    title = request.form.get('product', '')
+    description = request.form.get('description', '')
     category = request.form.get('category', '')
     price = request.form.get('price', '')
     materials = request.form.get('materials', '')
     origin = request.form.get('origin', '')
     artisan_bio = request.form.get('artisan_bio', '')
 
-    product_id = save_product(title, category, price, materials, origin, artisan_bio, path)
-    return jsonify({'product_id': product_id})
+    # Save to DB
+    product_id = save_product(
+        title=title,
+        category=category,
+        price=price,
+        materials=materials,
+        origin=origin,
+        artisan_bio=artisan_bio,
+        image_path=os.path.join('uploads', fname),  # relative for frontend access
+        description=description
+    )
 
-# Generate story, captions, or preview
+    return jsonify({'product_id': product_id, 'message': 'Product uploaded successfully'})
+
+
 @app.route('/generate', methods=['POST'])
 def generate():
-    data = request.json
+    """Generate AI-based content: story, captions, or preview."""
+    data = request.get_json(force=True)
     pid = data.get('product_id')
     mode = data.get('mode')
 
@@ -64,27 +85,30 @@ def generate():
 
     elif mode == 'preview':
         snippet = {
-            'title': product['title'],
-            'image': '/' + product['image_path'].replace("\\","/"),
-            'short_description': product['short_description']
+            'title': product.get('title', ''),
+            'image': '/' + product['image_path'].replace("\\", "/"),
+            'short_description': product.get('short_description', '')
         }
         return jsonify(snippet)
 
-    else:
-        return jsonify({'error': 'Unknown mode'}), 400
+    return jsonify({'error': 'Invalid mode. Use story, captions, or preview'}), 400
 
-# Get product info
+
 @app.route('/product/<int:pid>', methods=['GET'])
 def get_product_info(pid):
+    """Fetch full product details by ID."""
     product = get_product(pid)
     if not product:
         return jsonify({'error': 'Product not found'}), 404
     return jsonify(product)
 
-# Serve uploaded images
-@app.route('/uploads/<filename>')
+
+@app.route('/uploads/<path:filename>')
 def uploaded_file(filename):
+    """Serve uploaded images."""
     return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
 
+
+# ----------------- ENTRY -----------------
 if __name__ == '__main__':
     app.run(debug=True)
